@@ -1,0 +1,15 @@
+.git
+.venv
+venv
+node_modules
+.next
+storage
+*.db
+*.log
+.env
+backend/.venv
+backend/.pytest_cache
+backend/tests/fixtures/Letterhead_CTC.pdf
+backend/tests/fixtures/A2_RACHNA_INVOICE*.pdf
+Letterhead_CTC.pdf
+A2_RACHNA_INVOICE*.pdf

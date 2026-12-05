@@ -1,0 +1,207 @@
+import io
+import zipfile
+
+import pymupdf
+
+from app.core.security import create_signed_download_token, verify_signed_download_token
+
+
+def _make_synthetic_pdf_bytes(pages: int = 2, label: str = "Synthetic") -> bytes:
+    doc = pymupdf.open()
+    for i in range(pages):
+        p = doc.new_page(width=595.28, height=841.89)
+        p.draw_rect(pymupdf.Rect(0, 0, 595.28, 70), color=None, fill=(0.1, 0.35, 0.85))
+        p.insert_text((42, 42), f"{label} Page {i + 1}", fontsize=14, fontname="helv", color=(1, 1, 1))
+        p.insert_text((42, 160), f"Body content line on page {i + 1}", fontsize=11, fontname="helv")
+    raw = doc.tobytes(garbage=4, deflate=True)
+    doc.close()
+    return raw
+
+
+def test_full_tool_api_workflow_and_security(client, ensure_docx_fixture):
+    # 1. System health includes security headers, exposes zero customer/auth routes or host path leaks
+    health = client.get("/api/v1/system/health")
+    assert health.status_code == 200
+    assert health.json()["database_connected"] is True
+    assert "libreoffice_path" not in health.json()
+    assert "auth_mode" not in health.json()
+    assert health.headers.get("x-content-type-options") == "nosniff"
+    assert health.headers.get("x-frame-options") == "DENY"
+
+    # Legacy auth endpoints are absent
+    assert client.get("/api/v1/auth/me").status_code == 404
+    assert client.post("/api/v1/auth/login", json={}).status_code == 404
+    assert client.post("/api/v1/auth/register", json={}).status_code == 404
+
+    # 2. Tool workspace defaults settings (no customer profile fields)
+    ws_get = client.get("/api/v1/workspace/settings")
+    assert ws_get.status_code == 200
+    assert "email" not in ws_get.json()
+    assert "name" not in ws_get.json()
+
+    ws_patch = client.patch(
+        "/api/v1/workspace/settings",
+        json={
+            "default_page_size": "Letter",
+            "default_margins_json": {"top": 110, "bottom": 90, "left": 48, "right": 48},
+        },
+    )
+    assert ws_patch.status_code == 200
+    assert ws_patch.json()["default_page_size"] == "Letter"
+    assert ws_patch.json()["default_margins_json"]["top"] == 110
+
+    # 3. Upload synthetic letterhead template
+    lh_bytes = _make_synthetic_pdf_bytes(pages=1, label="SYNTHETIC CORP")
+    tpl_res = client.post(
+        "/api/v1/templates",
+        files={"file": ("synthetic_lh.pdf", lh_bytes, "application/pdf")},
+        data={"name": "Synthetic Official", "is_default": "true"},
+    )
+    assert tpl_res.status_code == 201
+    tpl_id = tpl_res.json()["id"]
+
+    dup_res = client.post(
+        f"/api/v1/templates/{tpl_id}/duplicate",
+        json={"name": "Synthetic Copy"},
+    )
+    assert dup_res.status_code == 201
+    dup_id = dup_res.json()["id"]
+
+    patch_tpl = client.patch(
+        f"/api/v1/templates/{dup_id}",
+        json={"name": "Synthetic Renamed"},
+    )
+    assert patch_tpl.status_code == 200
+    assert patch_tpl.json()["name"] == "Synthetic Renamed"
+
+    # Tampered workspace uid on signed download URL is rejected
+    bad_tok, _ = create_signed_download_token("template_pdf", tpl_id, "other-workspace-id")
+    assert client.get(f"/api/v1/downloads/{bad_tok}").status_code == 403
+
+    # 4. Upload synthetic 4-page PDF & compose directly with no login
+    pdf_bytes = _make_synthetic_pdf_bytes(pages=4, label="Proposal")
+    doc_res = client.post(
+        "/api/v1/documents/upload",
+        files={"file": ("proposal.pdf", pdf_bytes, "application/pdf")},
+        data={"template_id": tpl_id, "processing_mode": "pdf_overlay"},
+    )
+    assert doc_res.status_code == 201
+    assert doc_res.json()["page_count"] == 4
+
+    job_res = client.post(
+        "/api/v1/jobs",
+        json={"document_id": doc_res.json()["id"], "processing_mode": "pdf_overlay"},
+    )
+    assert job_res.status_code == 201
+    job = job_res.json()
+    job_id = job["id"]
+    assert job["status"] == "COMPLETED"
+    assert job["page_count"] == 4
+
+    # Safe page numbering format handling
+    upd_res = client.patch(
+        f"/api/v1/jobs/{job_id}/settings?reprocess=true",
+        json={"page_numbering_enabled": True, "page_numbering_format": "{page}/{total}"},
+    )
+    assert upd_res.status_code == 200
+    dl_url = upd_res.json()["download_url"]
+    dl_resp = client.get(dl_url)
+    assert dl_resp.status_code == 200
+    assert dl_resp.content.startswith(b"%PDF-")
+
+    assert client.get(f"{dl_url}tampered").status_code == 401
+
+    # Demo workspace seeder runs without auth and completes PDF sample immediately
+    demo_res = client.post("/api/v1/jobs/demo")
+    assert demo_res.status_code == 201
+    demo_payload = demo_res.json()
+    assert demo_payload["template"]["name"] == "Northstar Sample Letterhead"
+    assert demo_payload["jobs"][0]["status"] == "COMPLETED"
+
+    dash = client.get("/api/v1/jobs/dashboard")
+    assert dash.status_code == 200
+    assert dash.json()["completed_jobs_count"] >= 2
+
+    # Clean delete & temporary workspace check
+    assert client.delete(f"/api/v1/jobs/{job_id}").status_code == 204
+    assert client.delete(f"/api/v1/templates/{dup_id}").status_code == 204
+
+    from app.core.config import get_settings
+
+    assert list(get_settings().temporary_dir.iterdir()) == []
+
+
+def test_invalid_and_malicious_upload_security(client):
+    # 1. Spoofed PDF rejected
+    assert (
+        client.post(
+            "/api/v1/documents/upload",
+            files={"file": ("spoof.pdf", b"Not a PDF", "application/pdf")},
+        ).status_code
+        == 400
+    )
+
+    # 2. Hex-obfuscated /J#53 (/JS) & >2000 xref PDF rejected
+    big_doc = pymupdf.open()
+    p = big_doc.new_page()
+    p.insert_text((72, 72), "Pad")
+    for _ in range(2050):
+        x = big_doc.get_new_xref()
+        big_doc.update_object(x, "<< /Type /NullObj >>")
+    js_xref = big_doc.get_new_xref()
+    big_doc.update_object(js_xref, "<< /S /J#53 /JS (app.alert(1)) >>")
+    big_doc.xref_set_key(big_doc.pdf_catalog(), "OpenAction", f"{js_xref} 0 R")
+    obf_bytes = big_doc.tobytes()
+    big_doc.close()
+    assert (
+        client.post(
+            "/api/v1/documents/upload",
+            files={"file": ("obfuscated_high_xref.pdf", obf_bytes, "application/pdf")},
+        ).status_code
+        == 400
+    )
+
+    # 3. Password-protected PDF rejected
+    enc_doc = pymupdf.open()
+    enc_doc.new_page().insert_text((72, 72), "Secret")
+    enc_bytes = enc_doc.tobytes(
+        encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="user"
+    )
+    enc_doc.close()
+    enc_res = client.post(
+        "/api/v1/documents/upload",
+        files={"file": ("locked.pdf", enc_bytes, "application/pdf")},
+    )
+    assert enc_res.status_code == 400
+    assert "password" in enc_res.json()["detail"].lower()
+
+    # 4. Macro DOCX rejected
+    macro_buf = io.BytesIO()
+    with zipfile.ZipFile(macro_buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("word/document.xml", "<w:document/>")
+        zf.writestr("word/vbaProject.bin", b"macro-payload")
+    assert (
+        client.post(
+            "/api/v1/documents/upload",
+            files={
+                "file": (
+                    "macro.docx",
+                    macro_buf.getvalue(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        ).status_code
+        == 400
+    )
+
+    # 5. Binary TXT rejected & expired download token rejected
+    assert (
+        client.post(
+            "/api/v1/documents/upload",
+            files={"file": ("binary.txt", b"MZ\x90\x00\x03", "text/plain")},
+        ).status_code
+        == 400
+    )
+    tok, _ = create_signed_download_token("job_output", "fake-id", "tool-workspace", ttl_seconds=-10)
+    assert verify_signed_download_token(tok) is None

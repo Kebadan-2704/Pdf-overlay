@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment & Local Secrets
+.env
+.env.local
+.env.*.local
+
+# Private runtime storage (never commit user documents or outputs)
+storage/templates/*
+!storage/templates/.gitkeep
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/previews/*
+!storage/previews/.gitkeep
+storage/outputs/*
+!storage/outputs/.gitkeep
+storage/temporary/*
+!storage/temporary/.gitkeep
+storage/*.db
+storage/*.db-shm
+storage/*.db-wal
+backend/test_outputs/
+
+# Keep private local sample/client PDFs untracked in open-source git
+Letterhead_CTC.pdf
+A2_RACHNA_INVOICE*.pdf
+backend/tests/fixtures/Letterhead_CTC.pdf
+backend/tests/fixtures/A2_RACHNA_INVOICE*.pdf
+
+# Logs
+*.log
