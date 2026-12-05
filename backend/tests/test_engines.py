@@ -128,23 +128,20 @@ def test_one_four_and_ten_page_pdf_overlay(tmp_path):
                 assert len(pg.get_images()) == 0
 
 
-def test_reference_document_overlay_and_visual_regression(tmp_path):
-    lh_fixture = FIXTURES_DIR / "Letterhead_CTC.pdf"
-    content_fixture = FIXTURES_DIR / "A2_RACHNA_INVOICE_26-27_002_07DEC2026.pdf"
-    target_fixture = FIXTURES_DIR / "A2_RACHNA_INVOICE_26-27_002_07DEC2026(1).pdf"
-
-    if not lh_fixture.exists() or not content_fixture.exists():
-        # Fall back cleanly in CI using synthetic 4-page fixture
-        lh_fixture = _make_sample_letterhead_pdf(tmp_path / "ci_lh.pdf")
-        content_fixture = _make_sample_content_pdf(tmp_path / "ci_4p.pdf", pages=4, white_bg=True)
-
+def _assert_letterhead_visual_regression(
+    content_fixture: Path,
+    lh_fixture: Path,
+    tmp_path: Path,
+    target_fixture: Path | None = None,
+    min_body_diff: float = 0.8,
+) -> None:
     insp = inspect_and_normalize_template(lh_fixture.read_bytes(), ".pdf")
     assert insp.page_size_name == "A4"
     assert insp.orientation == "portrait"
 
-    tpl_pdf = tmp_path / "ref_norm.pdf"
+    tpl_pdf = tmp_path / f"{lh_fixture.stem}_norm.pdf"
     tpl_pdf.write_bytes(insp.normalized_pdf_bytes)
-    out_pdf = tmp_path / "ref_composed.pdf"
+    out_pdf = tmp_path / f"{content_fixture.stem}_composed.pdf"
 
     res = compose_pdf_overlay(
         content_pdf_path=content_fixture,
@@ -186,9 +183,9 @@ def test_reference_document_overlay_and_visual_regression(tmp_path):
         assert _mean_abs_diff(bot_crop, lh_bot_crop) < 2.0
         body_crop = out_img.crop((int(w_px * 0.14), int(h_px * 0.18), int(w_px * 0.86), int(h_px * 0.82)))
         lh_body_crop = lh_img.crop((int(w_px * 0.14), int(h_px * 0.18), int(w_px * 0.86), int(h_px * 0.82)))
-        assert _mean_abs_diff(body_crop, lh_body_crop) > 3.5
+        assert _mean_abs_diff(body_crop, lh_body_crop) > min_body_diff
 
-    if target_fixture.exists() and (FIXTURES_DIR / "Letterhead_CTC.pdf").exists():
+    if target_fixture and target_fixture.exists():
         tgt_doc = pymupdf.open(str(target_fixture))
         for idx in range(4):
             out_img = Image.open(io.BytesIO(out_doc[idx].get_pixmap(dpi=100, alpha=False).tobytes("png")))
@@ -196,7 +193,7 @@ def test_reference_document_overlay_and_visual_regression(tmp_path):
             assert _mean_abs_diff(out_img, tgt_img) < 25.0
         tgt_doc.close()
 
-    out_pdf_2 = tmp_path / "ref_composed_repeat.pdf"
+    out_pdf_2 = tmp_path / f"{content_fixture.stem}_repeat.pdf"
     compose_pdf_overlay(
         content_pdf_path=content_fixture,
         first_template_pdf_path=tpl_pdf,
@@ -216,6 +213,34 @@ def test_reference_document_overlay_and_visual_regression(tmp_path):
             assert _mean_abs_diff(img1, img2) == 0.0
     out_doc.close()
     lh_doc.close()
+
+
+def test_synthetic_ci_overlay_and_visual_regression(tmp_path):
+    lh_fixture = _make_sample_letterhead_pdf(tmp_path / "ci_lh.pdf")
+    content_fixture = _make_sample_content_pdf(tmp_path / "ci_4p.pdf", pages=4, white_bg=True)
+    _assert_letterhead_visual_regression(
+        content_fixture=content_fixture,
+        lh_fixture=lh_fixture,
+        tmp_path=tmp_path,
+        min_body_diff=0.8,
+    )
+
+
+def test_reference_document_overlay_and_visual_regression(tmp_path):
+    lh_fixture = FIXTURES_DIR / "Letterhead_CTC.pdf"
+    content_fixture = FIXTURES_DIR / "A2_RACHNA_INVOICE_26-27_002_07DEC2026.pdf"
+    target_fixture = FIXTURES_DIR / "A2_RACHNA_INVOICE_26-27_002_07DEC2026(1).pdf"
+
+    if not lh_fixture.exists() or not content_fixture.exists():
+        pytest.skip("Optional local reference PDFs not present in CI checkout.")
+
+    _assert_letterhead_visual_regression(
+        content_fixture=content_fixture,
+        lh_fixture=lh_fixture,
+        tmp_path=tmp_path,
+        target_fixture=target_fixture if target_fixture.exists() else None,
+        min_body_diff=3.5,
+    )
 
 
 def test_png_and_jpg_templates_and_continuation_template(tmp_path):

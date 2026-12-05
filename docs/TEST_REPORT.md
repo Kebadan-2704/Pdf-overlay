@@ -4,24 +4,26 @@
 
 Executed against Python `3.11.9` (`backend\.venv\Scripts\pytest.exe -v --tb=short`) with LibreOffice `26.8.3.1` (`C:\Users\Keba\AppData\Local\Programs\LibreOffice\program\soffice.exe`) after fresh Alembic migration (`alembic upgrade head` -> `0002_indexes_and_revoked_tokens`).
 
-**Result**: **8 passed, 0 failed** in `147.26s` (2 third-party deprecation warnings from Starlette/FastAPI `TestClient` & `opentelemetry`).
+**Result**: **9 passed, 0 failed** in `122.59s` (2 third-party deprecation warnings from Starlette/FastAPI `TestClient` & `opentelemetry`).
 
 ### Executed Cases (`backend/tests/`)
 1. `test_engines.py::test_one_four_and_ten_page_pdf_overlay` — **PASSED**
    - Verified 1-page, 4-page, and 10-page synthetic PDF overlay composition, white-background stripping, letterhead repetition on every page, and zero validation errors.
-2. `test_engines.py::test_reference_document_overlay_and_visual_regression` — **PASSED**
-   - Verified vector letterhead preservation, Form XObject white-box neutralization, non-rasterized `ExtGState` background opacity support, repeatable pixel outputs (`0.0` diff on re-run), and optional local reference regression when local fixtures exist.
-3. `test_engines.py::test_png_and_jpg_templates_and_continuation_template` — **PASSED**
+2. `test_engines.py::test_synthetic_ci_overlay_and_visual_regression` — **PASSED**
+   - Verified CI synthetic 4-page PDF overlay with path-before-color white background fill neutralization (`0 0 w h re h 1 1 1 rg f`), header/footer pixel preservation (`diff < 2.0`), body visibility, and exact pixel repeatability (`0.0` diff on re-run).
+3. `test_engines.py::test_reference_document_overlay_and_visual_regression` — **PASSED**
+   - Verified vector letterhead preservation, Form XObject white-box neutralization, repeatable pixel outputs (`0.0` diff on re-run), and optional local reference regression when local fixtures exist.
+4. `test_engines.py::test_png_and_jpg_templates_and_continuation_template` — **PASSED**
    - Verified PNG and JPG letterhead normalization to A4 PDF and distinct first-page vs. continuation-page template rendering on pages 2–3.
-4. `test_engines.py::test_landscape_mixed_dimensions_and_page_rotation` — **PASSED**
+5. `test_engines.py::test_landscape_mixed_dimensions_and_page_rotation` — **PASSED**
    - Verified landscape template/content matching, 180-degree rotated page handling, and `MIXED_OUTPUT_DIMENSIONS` warning on mixed-dimension inputs.
-5. `test_engines.py::test_scanned_pdf_missing_fonts_and_oversized_collision_validation` — **PASSED**
+6. `test_engines.py::test_scanned_pdf_missing_fonts_and_oversized_collision_validation` — **PASSED**
    - Verified `SCANNED_PDF_DETECTED`, `MISSING_UNEMBEDDED_FONTS`, boundary/collision errors (`is_valid=False`), protected-zone overlap checks, and per-page override template safe-zone validation.
-6. `test_engines.py::test_docx_and_txt_smart_reflow_with_libreoffice` — **PASSED**
+7. `test_engines.py::test_docx_and_txt_smart_reflow_with_libreoffice` — **PASSED**
    - Verified legacy DOCX header/footer cleanup, multi-page reflow of `sample_multipage_agreement.docx` (paragraphs, 31-row table with repeating header, embedded PNG seal, signature block protection) and plain `.txt` conversion, pre-overlay validation accuracy, and letterhead repetition across all pages.
-7. `test_security_and_api.py::test_full_tool_api_workflow_and_security` — **PASSED**
+8. `test_security_and_api.py::test_full_tool_api_workflow_and_security` — **PASSED**
    - Verified legacy auth routes (`/api/v1/auth/me`, `/login`, `/register`) return `404`, tool defaults `GET`/`PATCH /api/v1/workspace/settings` contain no customer fields, `/system/health` security headers + no host path leak, template CRUD, PDF Overlay composition, page numbering `{page}/{total}`, signed download token checks + tampered token `401` + mismatched UID `403`, `/jobs/demo` (`201`, PDF `COMPLETED` immediately), and clean temporary directory removal.
-8. `test_security_and_api.py::test_invalid_and_malicious_upload_security` — **PASSED**
+9. `test_security_and_api.py::test_invalid_and_malicious_upload_security` — **PASSED**
    - Verified rejection (`400`) of spoofed PDF text, hex-escaped `/J#53` >2000-xref PDF hazard payloads, AES-256 encrypted PDFs, macro DOCX (`vbaProject.bin`), binary `.txt`, and expired download tokens.
 
 ---

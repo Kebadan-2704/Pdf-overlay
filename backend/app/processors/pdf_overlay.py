@@ -7,20 +7,56 @@ import pymupdf
 
 from app.processors.letterhead import detect_page_size_name, resolve_page_dimensions
 
-_WHITE_BG_PATH_RE = re.compile(
-    rb"((?:1(?:\.0+)?\s+1(?:\.0+)?\s+1(?:\.0+)?\s+rg|"
+_WHITE_COLOR_BYTES = (
+    rb"(?:1(?:\.0+)?\s+1(?:\.0+)?\s+1(?:\.0+)?\s+rg|"
     rb"1(?:\.0+)?\s+g|"
     rb"0(?:\.0+)?\s+0(?:\.0+)?\s+0(?:\.0+)?\s+0(?:\.0+)?\s+k)"
-    rb"\s*(?:[\d.\-]+\s+){2}m\s+(?:(?:[\d.\-]+\s+){2}l\s+){2,6}h\s*)"
-    rb"(f\*?|F)(?=\s|$)",
+)
+_POLY_CMD_BYTES = rb"(?:[\d.\-]+\s+){2}m\s+(?:(?:[\d.\-]+\s+){2}l\s+){2,6}h"
+
+# Support both PDF operator orderings:
+# 1) <color> <path> f   (ReportLab, PDFium, Word)
+# 2) <path> <color> f   (PyMuPDF draw_rect, Skia, Cairo)
+_WHITE_BG_PATH_RE = re.compile(
+    rb"((?:"
+    + _WHITE_COLOR_BYTES
+    + rb"\s+"
+    + _POLY_CMD_BYTES
+    + rb"|"
+    + _POLY_CMD_BYTES
+    + rb"\s+"
+    + _WHITE_COLOR_BYTES
+    + rb")\s*)(f\*?|F)(?=\s|$)",
 )
 _WHITE_BG_RE_RE = re.compile(
-    rb"((?:1(?:\.0+)?\s+1(?:\.0+)?\s+1(?:\.0+)?\s+rg|"
-    rb"1(?:\.0+)?\s+g|"
-    rb"0(?:\.0+)?\s+0(?:\.0+)?\s+0(?:\.0+)?\s+0(?:\.0+)?\s+k)"
-    rb"\s*(?:[\d.\-]+\s+){4}re\s*)"
-    rb"(f\*?|F)(?=\s|$)",
+    rb"(?P<prefix>"
+    + _WHITE_COLOR_BYTES
+    + rb"\s+[\d.\-]+\s+[\d.\-]+\s+(?P<w1>[\d.\-]+)\s+(?P<h1>[\d.\-]+)\s+re(?:\s+h)?\s*|"
+    + rb"[\d.\-]+\s+[\d.\-]+\s+(?P<w2>[\d.\-]+)\s+(?P<h2>[\d.\-]+)\s+re(?:\s+h)?\s+"
+    + _WHITE_COLOR_BYTES
+    + rb"\s*)(?P<fillop>f\*?|F)(?=\s|$)",
 )
+
+
+def _replace_full_page_rect_fill(
+    stream: bytes, min_w: float, min_h: float, enforce_dims: bool
+) -> tuple[bytes, int]:
+    replaced = 0
+
+    def _sub_cb(match: re.Match[bytes]) -> bytes:
+        nonlocal replaced
+        if replaced > 0:
+            return match.group(0)
+        if enforce_dims:
+            w_raw = match.group("w1") or match.group("w2") or b"0"
+            h_raw = match.group("h1") or match.group("h2") or b"0"
+            if abs(float(w_raw)) < min_w or abs(float(h_raw)) < min_h:
+                return match.group(0)
+        replaced += 1
+        return match.group("prefix") + b"n"
+
+    updated = _WHITE_BG_RE_RE.sub(_sub_cb, stream)
+    return updated, replaced
 
 
 def _strip_full_page_white_background(doc: pymupdf.Document, page_index: int) -> None:
@@ -57,19 +93,23 @@ def _strip_full_page_white_background(doc: pymupdf.Document, page_index: int) ->
         except Exception:
             continue
 
-    for xref in candidate_xrefs:
-        try:
-            stream = doc.xref_stream(xref)
-        except Exception:
-            continue
-        if not stream:
-            continue
-        updated, n1 = _WHITE_BG_PATH_RE.subn(rb"\1n", stream, count=1)
-        if n1 == 0:
-            updated, n1 = _WHITE_BG_RE_RE.subn(rb"\1n", stream, count=1)
-        if n1 > 0:
-            doc.update_stream(xref, updated)
-            return
+    min_w, min_h = pw * 0.85, ph * 0.85
+    for enforce_dims in (True, False):
+        for xref in candidate_xrefs:
+            try:
+                stream = doc.xref_stream(xref)
+            except Exception:
+                continue
+            if not stream:
+                continue
+            updated, n_hits = _replace_full_page_rect_fill(
+                stream, min_w=min_w, min_h=min_h, enforce_dims=enforce_dims
+            )
+            if n_hits == 0 and not enforce_dims:
+                updated, n_hits = _WHITE_BG_PATH_RE.subn(rb"\1n", stream, count=1)
+            if n_hits > 0:
+                doc.update_stream(xref, updated)
+                return
 
 
 def measure_page_ink_bbox(page: pymupdf.Page) -> Optional[pymupdf.Rect]:
