@@ -36,14 +36,15 @@ export default function UploadWorkspacePage() {
   const [dragActive, setDragActive] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [libreofficeAvailable, setLibreofficeAvailable] = useState(true);
 
   useEffect(() => {
-    api
-      .listTemplates()
-      .then((list) => {
+    Promise.all([api.listTemplates(), api.health().catch(() => null)])
+      .then(([list, health]) => {
         setTemplates(list);
         const def = list.find((t) => t.is_default) ?? list[0];
         if (def) setTemplateId(def.id);
+        if (health) setLibreofficeAvailable(health.libreoffice_available);
       })
       .catch((err) =>
         setError(err instanceof Error ? err.message : "Failed to load letterhead templates.")
@@ -82,7 +83,7 @@ export default function UploadWorkspacePage() {
     const rejected: string[] = [];
     for (const f of Array.from(fileList)) {
       const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
-      if (ALLOWED_EXTS.has(ext)) {
+      if (ALLOWED_EXTS.has(ext) && (libreofficeAvailable || ext === "pdf")) {
         valid.push(f);
       } else {
         rejected.push(f.name);
@@ -90,7 +91,9 @@ export default function UploadWorkspacePage() {
     }
     if (rejected.length > 0) {
       setError(
-        `Unsupported file format (${rejected.join(", ")}). Only PDF, DOCX, and TXT files can be staged.`
+        libreofficeAvailable
+          ? `Unsupported file format (${rejected.join(", ")}). Only PDF, DOCX, and TXT files can be staged.`
+          : `PDF Overlay mode accepts .pdf files only (${rejected.join(", ")} skipped).`
       );
     } else {
       setError(null);
@@ -153,7 +156,9 @@ export default function UploadWorkspacePage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">Upload Workspace</h1>
           <p className="text-sm text-slateMuted">
-            Stage and compose single or batch documents (PDF, DOCX, TXT) onto a company letterhead.
+            {libreofficeAvailable
+              ? "Stage and compose single or batch documents (PDF, DOCX, TXT) onto a company letterhead."
+              : "Stage and compose single or batch PDF documents onto a company letterhead."}
           </p>
         </div>
         <Link href="/templates" className={buttonVariants({ variant: "outline" })}>
@@ -214,7 +219,9 @@ export default function UploadWorkspacePage() {
           <CardHeader>
             <CardTitle as="h2">Staged documents</CardTitle>
             <CardDescription>
-              PDFs automatically route to PDF Overlay; DOCX and TXT route to Smart Reflow.
+              {libreofficeAvailable
+                ? "PDFs automatically route to PDF Overlay; DOCX and TXT route to Smart Reflow."
+                : "Batch compose up to 25 PDF documents cleanly using Engine A (PDF Overlay)."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -250,7 +257,9 @@ export default function UploadWorkspacePage() {
             >
               <FolderUp className="h-8 w-8 text-cobalt-600 mb-2" />
               <span className="text-sm font-medium text-ink">
-                Drop or click to add PDF, DOCX, or TXT files
+                {libreofficeAvailable
+                  ? "Drop or click to add PDF, DOCX, or TXT files"
+                  : "Drop or click to add PDF files"}
               </span>
               <span className="text-xs text-slateMuted mt-1">
                 Up to 25 files per batch · Original uploads remain untouched
@@ -259,7 +268,7 @@ export default function UploadWorkspacePage() {
                 id="ws-batch-files"
                 type="file"
                 multiple
-                accept=".pdf,.docx,.txt"
+                accept={libreofficeAvailable ? ".pdf,.docx,.txt" : ".pdf"}
                 className="sr-only"
                 onChange={(e) => addFiles(e.target.files)}
               />

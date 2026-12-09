@@ -339,9 +339,9 @@ def build_inno_installer() -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Letterhead Studio Desktop Installer")
     parser.add_argument(
-        "--skip-libreoffice",
+        "--with-libreoffice",
         action="store_true",
-        help="Skip bundling LibreOffice (creates smaller Engine A installer).",
+        help="Bundle local LibreOffice (~702 MB) for offline DOCX/TXT Smart Reflow (larger installer).",
     )
     parser.add_argument(
         "--skip-installer",
@@ -364,6 +364,8 @@ def main() -> int:
     if not venv_python.is_file():
         venv_python = Path(sys.executable)
 
+    include_libreoffice = bool(args.with_libreoffice)
+
     if not args.package_only:
         print("1/5 Generating Windows icon...", flush=True)
         generate_brand_icon(DESKTOP_DIR / "assets" / "letterhead_studio.ico")
@@ -374,11 +376,11 @@ def main() -> int:
         print("3/5 Building PyInstaller bundle...", flush=True)
         exe_path = run_pyinstaller(venv_python)
 
-        print("4/5 Staging bundled LibreOffice...", flush=True)
-        staged_lo = stage_libreoffice(include_libreoffice=not args.skip_libreoffice)
+        print("4/5 Staging LibreOffice (if requested)...", flush=True)
+        staged_lo = stage_libreoffice(include_libreoffice=include_libreoffice)
     else:
         exe_path = DESKTOP_DIR / "dist" / "LetterheadStudio" / "LetterheadStudio.exe"
-        staged_lo = (DESKTOP_DIR / "staging" / "libreoffice") if not args.skip_libreoffice else None
+        staged_lo = stage_libreoffice(include_libreoffice=include_libreoffice)
 
     print("4b Running frozen executable smoke test...", flush=True)
     run_smoke_test(exe_path, staged_lo)

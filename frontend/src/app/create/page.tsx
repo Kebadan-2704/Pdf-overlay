@@ -41,16 +41,19 @@ export default function CreateDocumentPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [libreofficeAvailable, setLibreofficeAvailable] = useState(true);
 
   useEffect(() => {
-    api
-      .listTemplates()
-      .then((list) => {
+    Promise.all([api.listTemplates(), api.health().catch(() => null)])
+      .then(([list, health]) => {
         setTemplates(list);
         const def = list.find((t) => t.is_default) ?? list[0];
         if (def) {
           setSelectedTemplateId(def.id);
           setContinuationTemplateId(def.id);
+        }
+        if (health) {
+          setLibreofficeAvailable(health.libreoffice_available);
         }
       })
       .catch((err) =>
@@ -67,6 +70,12 @@ export default function CreateDocumentPage() {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     if (!ALLOWED_CONTENT_EXTS.has(ext)) {
       setError(`Unsupported file "${file.name}". Please upload a PDF, DOCX, or TXT document.`);
+      return;
+    }
+    if (!libreofficeAvailable && ext !== "pdf") {
+      setError(
+        `This edition is configured for PDF Overlay only (.pdf). "${file.name}" requires LibreOffice.`
+      );
       return;
     }
     setContentFile(file);
@@ -337,7 +346,9 @@ export default function CreateDocumentPage() {
               2. Changing content document
             </CardTitle>
             <CardDescription>
-              Drag and drop or choose a formatted PDF or an editable DOCX / TXT document.
+              {libreofficeAvailable
+                ? "Drag and drop or choose a formatted PDF or an editable DOCX / TXT document."
+                : "Drag and drop or choose a formatted PDF document to overlay onto your letterhead."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
@@ -374,26 +385,35 @@ export default function CreateDocumentPage() {
             >
               <Upload className="h-7 w-7 text-cobalt-600 mb-2" />
               <span className="text-sm font-medium text-ink">
-                {contentFile ? contentFile.name : "Drop or choose PDF, DOCX, or TXT file"}
+                {contentFile
+                  ? contentFile.name
+                  : libreofficeAvailable
+                  ? "Drop or choose PDF, DOCX, or TXT file"
+                  : "Drop or choose PDF document"}
               </span>
               <span className="text-xs text-slateMuted mt-1">
                 {contentFile
                   ? `${formatBytes(contentFile.size)} · Ready to compose`
-                  : "Maximum 50 MB · Processed locally in private container storage"}
+                  : "Maximum 50 MB · Processed locally in private storage"}
               </span>
               <input
                 id="create-content-file"
                 type="file"
-                accept=".pdf,.docx,.txt"
+                accept={libreofficeAvailable ? ".pdf,.docx,.txt" : ".pdf"}
                 className="sr-only"
                 onChange={(e) => handleContentFileChange(e.target.files?.[0] ?? null)}
               />
             </label>
 
-            {/* Dual Engine Cards */}
+            {/* Processing Engine Selection */}
             <div className="space-y-2">
               <div className="text-xs font-medium text-slateMuted">Processing engine</div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                className={cn(
+                  "grid grid-cols-1 gap-3",
+                  libreofficeAvailable && "sm:grid-cols-2"
+                )}
+              >
                 <button
                   type="button"
                   onClick={() => setProcessingMode("pdf_overlay")}
@@ -417,28 +437,30 @@ export default function CreateDocumentPage() {
                   </p>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setProcessingMode("smart_reflow")}
-                  disabled={contentExt === "pdf"}
-                  className={cn(
-                    "rounded-xl border p-3.5 text-left transition-all disabled:opacity-55",
-                    processingMode === "smart_reflow"
-                      ? "border-cobalt-600 bg-cobalt-50/70 ring-1 ring-cobalt-600/30"
-                      : "border-borderSubtle bg-surface hover:border-slate-300"
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-ink">Smart Reflow</span>
-                    {processingMode === "smart_reflow" && (
-                      <CheckCircle2 className="h-4 w-4 text-cobalt-600" />
+                {libreofficeAvailable && (
+                  <button
+                    type="button"
+                    onClick={() => setProcessingMode("smart_reflow")}
+                    disabled={contentExt === "pdf"}
+                    className={cn(
+                      "rounded-xl border p-3.5 text-left transition-all disabled:opacity-55",
+                      processingMode === "smart_reflow"
+                        ? "border-cobalt-600 bg-cobalt-50/70 ring-1 ring-cobalt-600/30"
+                        : "border-borderSubtle bg-surface hover:border-slate-300"
                     )}
-                  </div>
-                  <p className="mt-1 text-xs text-slateMuted">
-                    Engine B · Reflows DOCX/TXT inside safe margins with automatic continuation
-                    pages.
-                  </p>
-                </button>
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-ink">Smart Reflow</span>
+                      {processingMode === "smart_reflow" && (
+                        <CheckCircle2 className="h-4 w-4 text-cobalt-600" />
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-slateMuted">
+                      Engine B · Reflows DOCX/TXT inside safe margins with automatic continuation
+                      pages.
+                    </p>
+                  </button>
+                )}
               </div>
             </div>
 

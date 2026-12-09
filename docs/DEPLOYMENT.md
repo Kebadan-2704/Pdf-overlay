@@ -122,5 +122,5 @@ For clients requiring a 100% offline Windows desktop installation with zero Pyth
    backend\.venv\Scripts\python.exe desktop\build_desktop.py
    ```
 3. Output installer:
-   - `desktop\output\LetterheadStudio-Setup.exe` (bundles FastAPI + PyMuPDF + SQLite + static Next.js UI + Edge WebView2 launcher + local LibreOffice runtime; stores user data under `%LOCALAPPDATA%\LetterheadStudio\storage`).
-   - Pass `--skip-libreoffice` for a slim Engine A installer when LibreOffice is unnecessary or already installed.
+   - `desktop\output\LetterheadStudio-Setup.exe` (fast slim PDF-Overlay desktop installer by default: FastAPI + PyMuPDF + SQLite + static Next.js UI + Edge WebView2 launcher; stores user data under `%LOCALAPPDATA%\LetterheadStudio\storage`).
+   - Pass `--with-libreoffice` to bundle offline LibreOffice for DOCX/TXT Smart Reflow too.
