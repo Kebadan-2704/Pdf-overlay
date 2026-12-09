@@ -20,6 +20,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input, Select } from "@/components/ui/input";
 import { api, ApiError, resolveBackendUrl } from "@/lib/api";
+import { getEditorHref } from "@/lib/routes";
 import { cn, formatDateTime, pluralize } from "@/lib/utils";
 import type { ProcessingJob } from "@/types/api";
 
@@ -268,7 +269,7 @@ export default function ProcessingHistoryPage() {
 
                       <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-borderSubtle">
                         <Link
-                          href={`/editor/${job.id}`}
+                          href={getEditorHref(job.id)}
                           className={buttonVariants({ size: "sm", variant: "outline" })}
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -353,7 +354,7 @@ export default function ProcessingHistoryPage() {
                           <td className="py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
                               <Link
-                                href={`/editor/${job.id}`}
+                                href={getEditorHref(job.id)}
                                 className={buttonVariants({ size: "sm", variant: "outline" })}
                               >
                                 <SlidersHorizontal className="h-3.5 w-3.5" />

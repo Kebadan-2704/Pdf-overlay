@@ -17,6 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
+import { getEditorHref } from "@/lib/routes";
 
 interface TourStep {
   badge: string;
@@ -179,7 +180,7 @@ export function MainTourModal({
       onDemoCreated?.();
       onClose();
       if (demo.jobs.length > 0) {
-        router.push(`/editor/${demo.jobs[0].id}`);
+        router.push(getEditorHref(demo.jobs[0].id));
       } else {
         router.push("/dashboard");
       }

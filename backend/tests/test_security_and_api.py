@@ -269,3 +269,54 @@ def test_render_and_vercel_cloud_configuration(client, monkeypatch):
         monkeypatch.delenv("CORS_ORIGINS", raising=False)
         monkeypatch.delenv("CORS_ORIGIN_REGEX", raising=False)
         get_settings.cache_clear()
+
+
+def test_desktop_static_frontend_serving_and_security(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.core.config import get_settings
+    from app.main import create_app
+
+    dist_dir = tmp_path / "web"
+    (dist_dir / "editor").mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html><body>Home</body></html>", encoding="utf-8")
+    (dist_dir / "dashboard.html").write_text("<html><body>Dashboard</body></html>", encoding="utf-8")
+    (dist_dir / "404.html").write_text("<html><body>Missing</body></html>", encoding="utf-8")
+    (dist_dir / "editor" / "view.html").write_text("<html><body>EditorShell</body></html>", encoding="utf-8")
+    (dist_dir / "pdf.worker.min.mjs").write_text("export default {};", encoding="utf-8")
+
+    monkeypatch.setenv("FRONTEND_DIST_DIR", str(dist_dir))
+    get_settings.cache_clear()
+    try:
+        desktop_app = create_app()
+        with TestClient(desktop_app) as desktop_client:
+            home = desktop_client.get("/")
+            assert home.status_code == 200
+            assert "Home" in home.text
+            assert "'wasm-unsafe-eval'" in (home.headers.get("content-security-policy") or "")
+
+            dash = desktop_client.get("/dashboard")
+            assert dash.status_code == 200
+            assert "Dashboard" in dash.text
+
+            ed = desktop_client.get("/editor/1234-test-job")
+            assert ed.status_code == 200
+            assert "EditorShell" in ed.text
+
+            worker = desktop_client.get("/pdf.worker.min.mjs")
+            assert worker.status_code == 200
+            assert "javascript" in (worker.headers.get("content-type") or "").lower()
+
+            api_miss = desktop_client.get("/api/v1/nonexistent-endpoint")
+            assert api_miss.status_code == 404
+            assert api_miss.headers.get("content-type", "").startswith("application/json")
+            assert "'wasm-unsafe-eval'" not in (
+                api_miss.headers.get("content-security-policy") or ""
+            )
+
+            health = desktop_client.get("/api/v1/system/health")
+            assert health.status_code == 200
+            assert health.json()["database_connected"] is True
+    finally:
+        monkeypatch.delenv("FRONTEND_DIST_DIR", raising=False)
+        get_settings.cache_clear()

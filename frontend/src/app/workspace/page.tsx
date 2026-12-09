@@ -21,6 +21,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label, Select } from "@/components/ui/input";
 import { api, ApiError, resolveBackendUrl } from "@/lib/api";
+import { getEditorHref } from "@/lib/routes";
 import { cn, formatBytes, pluralize } from "@/lib/utils";
 import type { LetterheadTemplate, ProcessingJob } from "@/types/api";
 
@@ -360,7 +361,7 @@ export default function UploadWorkspacePage() {
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <Link
-                          href={`/editor/${job.id}`}
+                          href={getEditorHref(job.id)}
                           className={buttonVariants({ size: "sm", variant: "outline" })}
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5" />

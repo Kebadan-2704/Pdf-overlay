@@ -34,6 +34,8 @@ const extraAllowedOrigins = Array.from(
   )
 );
 
+const isDesktopExport = process.env.NEXT_PUBLIC_DESKTOP_EXPORT === "1";
+
 const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
@@ -50,7 +52,7 @@ const contentSecurityPolicy = [
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  output: process.env.VERCEL ? undefined : "standalone",
+  output: isDesktopExport ? "export" : process.env.VERCEL ? undefined : "standalone",
   poweredByHeader: false,
   images: {
     unoptimized: true,
@@ -59,31 +61,35 @@ const nextConfig: NextConfig = {
     config.resolve.alias.canvas = false;
     return config;
   },
-  async rewrites() {
-    return [
-      {
-        source: "/api/v1/:path*",
-        destination: `${backendInternalUrl}/api/v1/:path*`,
-      },
-    ];
-  },
-  async headers() {
-    return [
-      {
-        source: "/:path*",
-        headers: [
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          {
-            key: "Permissions-Policy",
-            value: "camera=(), microphone=(), geolocation=()",
-          },
-          { key: "Content-Security-Policy", value: contentSecurityPolicy },
-        ],
-      },
-    ];
-  },
+  ...(!isDesktopExport
+    ? {
+        async rewrites() {
+          return [
+            {
+              source: "/api/v1/:path*",
+              destination: `${backendInternalUrl}/api/v1/:path*`,
+            },
+          ];
+        },
+        async headers() {
+          return [
+            {
+              source: "/:path*",
+              headers: [
+                { key: "X-Content-Type-Options", value: "nosniff" },
+                { key: "X-Frame-Options", value: "DENY" },
+                { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+                {
+                  key: "Permissions-Policy",
+                  value: "camera=(), microphone=(), geolocation=()",
+                },
+                { key: "Content-Security-Policy", value: contentSecurityPolicy },
+              ],
+            },
+          ];
+        },
+      }
+    : {}),
 };
 
 export default nextConfig;

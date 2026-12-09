@@ -105,3 +105,22 @@ A ready-to-use Blueprint is provided in [`render.yaml`](../render.yaml).
 4. Why set `NEXT_PUBLIC_API_URL` directly to Render on Vercel?
    - Multi-MB PDF/DOCX uploads, PDF.js previews, and signed downloads go directly from the browser to Render without hitting Vercel serverless proxy request size or timeout caps.
    - [`frontend/next.config.ts`](../frontend/next.config.ts) automatically permits the `NEXT_PUBLIC_API_URL` origin in CSP (`connect-src` and `img-src`), while keeping `output: "standalone"` disabled only when `process.env.VERCEL` is present.
+
+---
+
+## 7. Offline Windows Desktop Installer (`LetterheadStudio-Setup.exe`)
+
+For clients requiring a 100% offline Windows desktop installation with zero Python, Node.js, PostgreSQL, or Docker setup:
+
+1. Install desktop packaging tools in the backend venv and install Inno Setup 6 (`JRSoftware.InnoSetup`):
+   ```powershell
+   backend\.venv\Scripts\pip.exe install -r desktop\requirements-desktop.txt
+   winget install --id JRSoftware.InnoSetup -e --silent --accept-package-agreements --accept-source-agreements
+   ```
+2. Run the unified desktop packager:
+   ```powershell
+   backend\.venv\Scripts\python.exe desktop\build_desktop.py
+   ```
+3. Output installer:
+   - `desktop\output\LetterheadStudio-Setup.exe` (bundles FastAPI + PyMuPDF + SQLite + static Next.js UI + Edge WebView2 launcher + local LibreOffice runtime; stores user data under `%LOCALAPPDATA%\LetterheadStudio\storage`).
+   - Pass `--skip-libreoffice` for a slim Engine A installer when LibreOffice is unnecessary or already installed.

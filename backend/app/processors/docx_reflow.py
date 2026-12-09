@@ -2,6 +2,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -35,6 +36,18 @@ def find_libreoffice_binary() -> Optional[Path]:
         p = Path(settings.LIBREOFFICE_PATH)
         if p.exists():
             return p
+
+    # Desktop offline installer bundles LibreOffice alongside the executable
+    bundled_roots: list[Path] = []
+    if getattr(sys, "frozen", False):
+        bundled_roots.append(Path(sys.executable).resolve().parent)
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled_roots.append(Path(meipass))
+    for root in bundled_roots:
+        bundled_soffice = root / "libreoffice" / "program" / "soffice.exe"
+        if bundled_soffice.exists():
+            return bundled_soffice
 
     for candidate in ("soffice", "libreoffice"):
         resolved = shutil.which(candidate)
@@ -235,6 +248,10 @@ def render_docx_with_libreoffice(
     env = os.environ.copy()
     env["HOME"] = str(profile_dir)
 
+    popen_kwargs: dict[str, Any] = {}
+    if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        popen_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
     try:
         proc = subprocess.run(
             cmd,
@@ -244,6 +261,7 @@ def render_docx_with_libreoffice(
             text=True,
             timeout=timeout_seconds,
             check=False,
+            **popen_kwargs,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(

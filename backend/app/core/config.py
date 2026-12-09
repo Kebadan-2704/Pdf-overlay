@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     RETENTION_DAYS: int = 30
 
     LIBREOFFICE_PATH: str = ""
+    FRONTEND_DIST_DIR: str = ""
 
     CLAMAV_ENABLED: bool = False
     CLAMAV_HOST: str = "clamav"
@@ -106,6 +107,19 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return self.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+
+    @property
+    def frontend_dist_path(self) -> Path | None:
+        raw = self.FRONTEND_DIST_DIR.strip()
+        if not raw:
+            return None
+        base = Path(raw)
+        if not base.is_absolute():
+            backend_dir = Path(__file__).resolve().parents[2]
+            resolved = (backend_dir / base).resolve()
+        else:
+            resolved = base.resolve()
+        return resolved if resolved.is_dir() else None
 
     def validate_production_secrets(self) -> None:
         if self.APP_ENV.lower() == "production":

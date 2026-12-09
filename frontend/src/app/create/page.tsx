@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label, Select } from "@/components/ui/input";
 import { api, ApiError, resolveBackendUrl } from "@/lib/api";
+import { getEditorHref } from "@/lib/routes";
 import { cn, formatBytes } from "@/lib/utils";
 import type { LetterheadTemplate, PlacementModeChoice } from "@/types/api";
 
@@ -163,7 +164,7 @@ export default function CreateDocumentPage() {
         },
       });
 
-      router.push(`/editor/${job.id}`);
+      router.push(getEditorHref(job.id));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to compose document.");
     } finally {

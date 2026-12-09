@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, ApiError } from "@/lib/api";
+import { getEditorHref } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 export function HomeLanding() {
@@ -34,7 +35,7 @@ export function HomeLanding() {
     try {
       const demo = await api.seedDemoWorkspace();
       if (demo.jobs.length > 0) {
-        router.push(`/editor/${demo.jobs[0].id}`);
+        router.push(getEditorHref(demo.jobs[0].id));
       } else {
         router.push("/dashboard");
       }

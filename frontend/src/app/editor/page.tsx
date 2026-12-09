@@ -1,18 +1,21 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { FilePlus2, Search, SlidersHorizontal } from "lucide-react";
+import { DocumentEditorView } from "@/components/editor/document-editor-view";
 import { AppShell } from "@/components/layout/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api, ApiError } from "@/lib/api";
+import { getEditorHref } from "@/lib/routes";
 import { formatDateTime, pluralize } from "@/lib/utils";
 import type { ProcessingJob } from "@/types/api";
 
-export default function EditorPickerPage() {
+function EditorPickerContent() {
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -121,7 +124,7 @@ export default function EditorPickerPage() {
                     </div>
                   </div>
                   <Link
-                    href={`/editor/${job.id}`}
+                    href={getEditorHref(job.id)}
                     className={buttonVariants({ size: "sm" })}
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -134,5 +137,28 @@ export default function EditorPickerPage() {
         </CardContent>
       </Card>
     </AppShell>
+  );
+}
+
+function EditorPageRouter() {
+  const searchParams = useSearchParams();
+  const jobId = searchParams.get("jobId");
+  if (jobId) {
+    return <DocumentEditorView jobId={jobId} />;
+  }
+  return <EditorPickerContent />;
+}
+
+export default function EditorPickerPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppShell>
+          <p className="py-12 text-center text-sm text-slateMuted">Loading Document Editor…</p>
+        </AppShell>
+      }
+    >
+      <EditorPageRouter />
+    </Suspense>
   );
 }

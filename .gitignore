@@ -43,5 +43,9 @@ A2_RACHNA_INVOICE*.pdf
 backend/tests/fixtures/Letterhead_CTC.pdf
 backend/tests/fixtures/A2_RACHNA_INVOICE*.pdf
 
-# Logs
+# Logs & Desktop build artifacts
 *.log
+desktop/build/
+desktop/dist/
+desktop/output/
+desktop/staging/

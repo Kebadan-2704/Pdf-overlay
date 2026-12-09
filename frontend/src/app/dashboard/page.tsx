@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, resolveBackendUrl } from "@/lib/api";
+import { getEditorHref } from "@/lib/routes";
 import { cn, formatDateTime, pluralize } from "@/lib/utils";
 import type { DashboardStats, ProcessingJob } from "@/types/api";
 
@@ -95,7 +96,7 @@ export default function DashboardPage() {
       const demo = await api.seedDemoWorkspace();
       await loadDashboard();
       if (demo.jobs.length > 0) {
-        router.push(`/editor/${demo.jobs[0].id}`);
+        router.push(getEditorHref(demo.jobs[0].id));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load sample workspace.");
@@ -295,7 +296,7 @@ export default function DashboardPage() {
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <Link
-                          href={`/editor/${job.id}`}
+                          href={getEditorHref(job.id)}
                           className={buttonVariants({ size: "sm", variant: "outline" })}
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5" />
