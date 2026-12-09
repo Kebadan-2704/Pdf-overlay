@@ -320,3 +320,54 @@ def test_desktop_static_frontend_serving_and_security(tmp_path, monkeypatch):
     finally:
         monkeypatch.delenv("FRONTEND_DIST_DIR", raising=False)
         get_settings.cache_clear()
+
+
+def test_smart_reflow_pagination_cache_speeds_overlay_edits(client, ensure_docx_fixture, monkeypatch):
+    from app.core.config import get_settings
+    from app.services import job_runner
+
+    lh_bytes = _make_synthetic_pdf_bytes(pages=1, label="CACHE TPL")
+    tpl_res = client.post(
+        "/api/v1/templates",
+        files={"file": ("cache_tpl.pdf", lh_bytes, "application/pdf")},
+        data={"name": "Cache Test Letterhead"},
+    )
+    assert tpl_res.status_code == 201
+    tpl_id = tpl_res.json()["id"]
+
+    docx_bytes = ensure_docx_fixture.read_bytes()
+    doc_res = client.post(
+        "/api/v1/documents/upload",
+        files={
+            "file": (
+                "cache_contract.docx",
+                docx_bytes,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+        data={"template_id": tpl_id, "processing_mode": "smart_reflow"},
+    )
+    assert doc_res.status_code == 201
+
+    job_res = client.post(
+        "/api/v1/jobs",
+        json={"document_id": doc_res.json()["id"], "processing_mode": "smart_reflow"},
+    )
+    assert job_res.status_code == 201
+    job_id = job_res.json()["id"]
+    assert job_res.json()["status"] == "COMPLETED"
+
+    # Changing overlay opacity or page numbering must hit the pagination cache
+    # without invoking LibreOffice again.
+    def _fail_if_called(*_args, **_kwargs):
+        raise AssertionError("LibreOffice should be skipped on overlay-only edit cache hit")
+
+    monkeypatch.setattr(job_runner, "compose_docx_reflow", _fail_if_called)
+    fast_res = client.patch(
+        f"/api/v1/jobs/{job_id}/settings?reprocess=true",
+        json={"background_opacity": 0.65, "page_numbering_enabled": True},
+    )
+    assert fast_res.status_code == 200
+    assert fast_res.json()["status"] == "COMPLETED"
+    assert fast_res.json()["processing_ms"] is not None
+    assert list(get_settings().temporary_dir.iterdir()) == []

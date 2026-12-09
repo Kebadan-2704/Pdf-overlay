@@ -35,7 +35,6 @@ from app.schemas.job import (
 )
 from app.services.job_runner import execute_processing_job
 from app.services.storage import PrivateStorageService
-from app.workers.tasks import process_document_job_task
 
 router = APIRouter(prefix="/jobs", tags=["Processing Jobs"])
 
@@ -91,6 +90,8 @@ def _dispatch_job(
 ) -> None:
     settings = get_settings()
     if settings.REDIS_URL and not settings.CELERY_TASK_ALWAYS_EAGER:
+        from app.workers.tasks import process_document_job_task
+
         process_document_job_task.delay(job_id)
     elif async_run and background_tasks is not None:
         background_tasks.add_task(execute_processing_job, job_id)

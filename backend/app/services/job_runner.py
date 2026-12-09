@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import shutil
 import time
@@ -13,7 +14,11 @@ from app.models.document import Document
 from app.models.job import ProcessingJob, ProcessingSettings, ValidationReport
 from app.models.revoked_token import RevokedToken
 from app.models.template import LetterheadTemplate
-from app.processors.docx_reflow import LibreOfficeUnavailableError, compose_docx_reflow
+from app.processors.docx_reflow import (
+    LibreOfficeUnavailableError,
+    compose_docx_reflow,
+    resolve_reflow_layout,
+)
 from app.processors.pdf_overlay import compose_pdf_overlay
 from app.processors.text_reflow import compose_txt_reflow
 from app.processors.validation import validate_composed_pdf
@@ -45,6 +50,34 @@ def _settings_to_dict(s: ProcessingSettings) -> dict[str, Any]:
         "page_numbering_format": s.page_numbering_format,
         "page_overrides_json": s.page_overrides_json or {},
     }
+
+
+def _reflow_cache_path(
+    doc: Document,
+    first_tpl_path: Path,
+    cfg_dict: dict[str, Any],
+) -> Path:
+    target_w, target_h, eff_orient, m_top, m_bot, m_left, m_right = resolve_reflow_layout(
+        first_tpl_path, cfg_dict
+    )
+    sig = (
+        f"{doc.sha256_checksum}|{doc.file_type}|"
+        f"{round(target_w, 2)}|{round(target_h, 2)}|{eff_orient}|"
+        f"{round(m_top, 1)}|{round(m_bot, 1)}|{round(m_left, 1)}|{round(m_right, 1)}"
+    )
+    digest = hashlib.sha256(sig.encode("utf-8")).hexdigest()[:24]
+    cache_dir = get_settings().storage_path / ".reflow_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir / f"{digest}.pdf"
+
+
+def _prune_reflow_cache(cache_dir: Path, max_entries: int = 40) -> None:
+    try:
+        files = sorted(cache_dir.glob("*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in files[max_entries:]:
+            stale.unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 def _set_job_status(db: Session, job: ProcessingJob, status: str, progress: int) -> None:
@@ -145,7 +178,24 @@ def execute_processing_job(job_id: str) -> None:
                 template_paths_by_id=template_paths_by_id,
             )
         elif job.processing_mode == "smart_reflow":
-            if doc.file_type == "docx":
+            if doc.file_type not in {"docx", "txt"}:
+                raise ValueError(
+                    "Smart Reflow mode supports editable DOCX and TXT documents. Use PDF Overlay for PDFs."
+                )
+
+            cache_pdf = _reflow_cache_path(doc, first_tpl_path, cfg_dict)
+            if cache_pdf.is_file() and cache_pdf.stat().st_size > 100:
+                reflow_overlay_cfg = {**cfg_dict, "placement_mode": "contain_page"}
+                comp_result = compose_pdf_overlay(
+                    content_pdf_path=cache_pdf,
+                    first_template_pdf_path=first_tpl_path,
+                    output_pdf_path=abs_out,
+                    continuation_template_pdf_path=cont_tpl_path,
+                    settings_dict=reflow_overlay_cfg,
+                    template_paths_by_id=template_paths_by_id,
+                )
+                validation_source_pdf = cache_pdf
+            elif doc.file_type == "docx":
                 comp_result, _, rendered_pdf = compose_docx_reflow(
                     source_docx_path=source_path,
                     first_template_pdf_path=first_tpl_path,
@@ -155,8 +205,10 @@ def execute_processing_job(job_id: str) -> None:
                     settings_dict=cfg_dict,
                     template_paths_by_id=template_paths_by_id,
                 )
-                validation_source_pdf = rendered_pdf
-            elif doc.file_type == "txt":
+                shutil.copy2(rendered_pdf, cache_pdf)
+                _prune_reflow_cache(cache_pdf.parent)
+                validation_source_pdf = cache_pdf
+            else:
                 comp_result, _, rendered_pdf = compose_txt_reflow(
                     source_txt_path=source_path,
                     first_template_pdf_path=first_tpl_path,
@@ -166,11 +218,9 @@ def execute_processing_job(job_id: str) -> None:
                     settings_dict=cfg_dict,
                     template_paths_by_id=template_paths_by_id,
                 )
-                validation_source_pdf = rendered_pdf
-            else:
-                raise ValueError(
-                    "Smart Reflow mode supports editable DOCX and TXT documents. Use PDF Overlay for PDFs."
-                )
+                shutil.copy2(rendered_pdf, cache_pdf)
+                _prune_reflow_cache(cache_pdf.parent)
+                validation_source_pdf = cache_pdf
         else:
             raise ValueError(f"Unknown processing mode: {job.processing_mode}")
 

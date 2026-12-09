@@ -134,6 +134,47 @@ def run_pyinstaller(venv_python: Path) -> Path:
     return exe_path
 
 
+def _prune_staged_libreoffice(staging_lo: Path) -> None:
+    """Strip non-Writer bloat (40+ foreign dictionaries, 10k+ translation files, docs, themes)."""
+    for rel_file in ("LibreOffice.msi", "CREDITS.fodt", "LICENSE.html"):
+        target = staging_lo / rel_file
+        if target.is_file():
+            target.unlink(missing_ok=True)
+
+    for rel_dir in (
+        "help",
+        "readmes",
+        "share/gallery",
+        "share/template",
+        "share/wizards",
+        "share/firebird",
+        "share/Scripts",
+        "share/tipoftheday",
+    ):
+        target = staging_lo / rel_dir
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+
+    ext_dir = staging_lo / "share" / "extensions"
+    if ext_dir.is_dir():
+        for child in ext_dir.iterdir():
+            if child.is_dir() and child.name != "dict-en":
+                shutil.rmtree(child, ignore_errors=True)
+
+    cfg_dir = staging_lo / "share" / "config"
+    if cfg_dir.is_dir():
+        for zf in cfg_dir.glob("images_*.zip"):
+            if zf.name != "images_colibre.zip":
+                zf.unlink(missing_ok=True)
+
+    res_dir = staging_lo / "program" / "resource"
+    if res_dir.is_dir():
+        keep_langs = {"common", "en", "en_us", "en_gb"}
+        for child in res_dir.iterdir():
+            if child.is_dir() and child.name.lower() not in keep_langs:
+                shutil.rmtree(child, ignore_errors=True)
+
+
 def stage_libreoffice(include_libreoffice: bool, refresh: bool = False) -> Path | None:
     staging_lo = DESKTOP_DIR / "staging" / "libreoffice"
     if not include_libreoffice:
@@ -142,7 +183,8 @@ def stage_libreoffice(include_libreoffice: bool, refresh: bool = False) -> Path 
         return None
 
     if not refresh and (staging_lo / "program" / "soffice.exe").is_file():
-        print(f"\n>>> Reusing already-staged LibreOffice in {staging_lo}", flush=True)
+        _prune_staged_libreoffice(staging_lo)
+        print(f"\n>>> Reusing trimmed staged LibreOffice in {staging_lo}", flush=True)
         return staging_lo
 
     if staging_lo.exists():
@@ -159,13 +201,32 @@ def stage_libreoffice(include_libreoffice: bool, refresh: bool = False) -> Path 
     robocopy = shutil.which("robocopy")
     if robocopy:
         proc = subprocess.run(
-            [robocopy, str(lo_src), str(staging_lo), "/MIR", "/NFL", "/NDL", "/NJH", "/NJS", "/MT:8"],
+            [
+                robocopy,
+                str(lo_src),
+                str(staging_lo),
+                "/MIR",
+                "/NFL",
+                "/NDL",
+                "/NJH",
+                "/NJS",
+                "/MT:8",
+                "/XF",
+                "LibreOffice.msi",
+                "CREDITS.fodt",
+                "LICENSE.html",
+            ],
             check=False,
         )
         if proc.returncode >= 8:
             raise RuntimeError(f"robocopy failed with exit code {proc.returncode}")
     else:
         shutil.copytree(lo_src, staging_lo, dirs_exist_ok=True)
+
+    _prune_staged_libreoffice(staging_lo)
+    files = list(f for f in staging_lo.rglob("*") if f.is_file())
+    total_mb = sum(f.stat().st_size for f in files) / (1024 * 1024)
+    print(f">>> Trimmed LibreOffice staged: {len(files)} files ({total_mb:.1f} MB)", flush=True)
     return staging_lo
 
 
@@ -232,6 +293,8 @@ def run_smoke_test(exe_path: Path, staged_lo: Path | None) -> None:
 
 
 def build_inno_installer() -> Path:
+    import time
+
     iscc = find_inno_compiler()
     if iscc is None:
         raise RuntimeError(
@@ -240,11 +303,36 @@ def build_inno_installer() -> Path:
 
     out_dir = DESKTOP_DIR / "output"
     out_dir.mkdir(parents=True, exist_ok=True)
-    run_step([str(iscc), str(DESKTOP_DIR / "installer.iss")], cwd=DESKTOP_DIR)
+    tmp_out = DESKTOP_DIR / "build" / "iscc_out"
+    tmp_out.mkdir(parents=True, exist_ok=True)
+
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            for leftover in tmp_out.glob("*.exe"):
+                leftover.unlink(missing_ok=True)
+            run_step(
+                [str(iscc), f"/O{tmp_out}", str(DESKTOP_DIR / "installer.iss")],
+                cwd=DESKTOP_DIR,
+            )
+            break
+        except RuntimeError as exc:
+            last_err = exc
+            if attempt == 3:
+                raise
+            print(f">>> ISCC attempt {attempt} failed ({exc}); retrying in 2s...", flush=True)
+            time.sleep(2.0)
+
+    built_exe = tmp_out / "LetterheadStudio-Setup.exe"
+    if not built_exe.is_file():
+        raise RuntimeError(f"Installer not created in staging dir: {built_exe}")
 
     setup_exe = out_dir / "LetterheadStudio-Setup.exe"
+    if setup_exe.exists():
+        setup_exe.unlink(missing_ok=True)
+    shutil.move(str(built_exe), str(setup_exe))
     if not setup_exe.is_file():
-        raise RuntimeError(f"Installer not created: {setup_exe}")
+        raise RuntimeError(f"Installer not created: {setup_exe} ({last_err})")
     return setup_exe
 
 
@@ -260,23 +348,37 @@ def main() -> int:
         action="store_true",
         help="Stop after creating PyInstaller EXE + smoke test without running Inno Setup.",
     )
+    parser.add_argument(
+        "--keep-staging",
+        action="store_true",
+        help="Keep intermediate desktop/build, desktop/dist, desktop/staging, and frontend/out files.",
+    )
+    parser.add_argument(
+        "--package-only",
+        action="store_true",
+        help="Reuse existing desktop/dist and desktop/staging and run smoke + Inno Setup.",
+    )
     args = parser.parse_args()
 
     venv_python = BACKEND_DIR / ".venv" / "Scripts" / "python.exe"
     if not venv_python.is_file():
         venv_python = Path(sys.executable)
 
-    print("1/5 Generating Windows icon...", flush=True)
-    generate_brand_icon(DESKTOP_DIR / "assets" / "letterhead_studio.ico")
+    if not args.package_only:
+        print("1/5 Generating Windows icon...", flush=True)
+        generate_brand_icon(DESKTOP_DIR / "assets" / "letterhead_studio.ico")
 
-    print("2/5 Exporting Next.js static frontend...", flush=True)
-    build_frontend_static_export()
+        print("2/5 Exporting Next.js static frontend...", flush=True)
+        build_frontend_static_export()
 
-    print("3/5 Building PyInstaller bundle...", flush=True)
-    exe_path = run_pyinstaller(venv_python)
+        print("3/5 Building PyInstaller bundle...", flush=True)
+        exe_path = run_pyinstaller(venv_python)
 
-    print("4/5 Staging bundled LibreOffice...", flush=True)
-    staged_lo = stage_libreoffice(include_libreoffice=not args.skip_libreoffice)
+        print("4/5 Staging bundled LibreOffice...", flush=True)
+        staged_lo = stage_libreoffice(include_libreoffice=not args.skip_libreoffice)
+    else:
+        exe_path = DESKTOP_DIR / "dist" / "LetterheadStudio" / "LetterheadStudio.exe"
+        staged_lo = (DESKTOP_DIR / "staging" / "libreoffice") if not args.skip_libreoffice else None
 
     print("4b Running frozen executable smoke test...", flush=True)
     run_smoke_test(exe_path, staged_lo)
@@ -288,6 +390,17 @@ def main() -> int:
     print("5/5 Building Inno Setup installer...", flush=True)
     setup_exe = build_inno_installer()
     size_mb = setup_exe.stat().st_size / (1024 * 1024)
+    if not args.keep_staging:
+        print("Cleaning temporary build/staging artifacts...", flush=True)
+        for cleanup_dir in (
+            DESKTOP_DIR / "build",
+            DESKTOP_DIR / "dist",
+            DESKTOP_DIR / "staging",
+            FRONTEND_DIR / "out",
+            FRONTEND_DIR / ".next" / "cache",
+        ):
+            if cleanup_dir.exists():
+                shutil.rmtree(cleanup_dir, ignore_errors=True)
     print(f"\nSUCCESS! Installer created: {setup_exe} ({size_mb:.1f} MB)", flush=True)
     return 0
 

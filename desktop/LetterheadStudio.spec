@@ -27,9 +27,9 @@ hiddenimports = [
     "multipart",
 ]
 
-hiddenimports += collect_submodules("app")
+hiddenimports += [m for m in collect_submodules("app") if not m.startswith("app.workers")]
 
-for pkg in ("pymupdf", "docx", "webview", "celery", "kombu", "billiard"):
+for pkg in ("pymupdf", "docx", "webview"):
     pkg_datas, pkg_bins, pkg_hidden = collect_all(pkg)
     datas += pkg_datas
     binaries += pkg_bins
@@ -44,7 +44,20 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "psycopg", "psycopg_binary"],
+    excludes=[
+        "pytest",
+        "psycopg",
+        "psycopg_binary",
+        "celery",
+        "kombu",
+        "billiard",
+        "amqp",
+        "vine",
+        "tkinter",
+        "_tkinter",
+        "unittest",
+        "pydoc",
+    ],
     noarchive=False,
 )
 

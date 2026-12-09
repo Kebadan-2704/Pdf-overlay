@@ -130,6 +130,27 @@ def _http_local(
         conn.close()
 
 
+_LOADING_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Letterhead Studio</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+body{height:100vh;display:flex;align-items:center;justify-content:center;background:#F8FAFC;color:#0F172A}
+.card{text-align:center;padding:32px 40px;border-radius:16px;background:#fff;border:1px solid #E2E8F0;box-shadow:0 8px 30px rgba(15,23,42,.06)}
+.logo{width:48px;height:48px;margin:0 auto 14px;border-radius:12px;background:#2563EB;color:#fff;font-weight:700;font-size:20px;display:flex;align-items:center;justify-content:center}
+h1{font-size:18px;font-weight:600;margin-bottom:6px}
+p{font-size:13px;color:#64748B;margin-bottom:18px}
+.spin{width:24px;height:24px;margin:0 auto;border:3px solid #DBEAFE;border-top-color:#2563EB;border-radius:50%;animation:s .7s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+</style></head><body>
+<div class="card">
+  <div class="logo">LS</div>
+  <h1>Letterhead Studio</h1>
+  <p>Starting offline PDF &amp; Smart Reflow engine&hellip;</p>
+  <div class="spin"></div>
+</div>
+</body></html>"""
+
+
 def _wait_for_health(port: int, timeout_seconds: float = 20.0) -> bool:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
@@ -138,44 +159,57 @@ def _wait_for_health(port: int, timeout_seconds: float = 20.0) -> bool:
             if status_code == 200:
                 return True
         except Exception:
-            time.sleep(0.15)
+            time.sleep(0.03)
     return False
 
 
 def _launch_browser_fallback_ui(base_url: str, logger: logging.Logger) -> None:
     webbrowser.open(base_url)
     try:
-        import tkinter as tk
+        import ctypes
 
-        root = tk.Tk()
-        root.title("Letterhead Studio (Local Server)")
-        root.geometry("430x165")
-        root.resizable(False, False)
-
-        frame = tk.Frame(root, padx=16, pady=14)
-        frame.pack(fill="both", expand=True)
-
-        tk.Label(
-            frame,
-            text="Letterhead Studio is running offline on your PC.",
-            font=("Segoe UI", 10, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
-            frame,
-            text=f"Address: {base_url}\nKeep this window open while working; close it to shut down.",
-            justify="left",
-            pady=6,
-        ).pack(anchor="w")
-
-        btns = tk.Frame(frame, pady=6)
-        btns.pack(anchor="e")
-        tk.Button(btns, text="Open Studio", command=lambda: webbrowser.open(base_url)).pack(
-            side="left", padx=6
+        ctypes.windll.user32.MessageBoxW(
+            0,
+            f"Letterhead Studio is running offline on your PC.\n\n"
+            f"Open in browser: {base_url}\n\n"
+            f"Click OK when you are finished to stop the background engine.",
+            "Letterhead Studio (Local Server)",
+            0x00000040,
         )
-        tk.Button(btns, text="Quit", command=root.destroy).pack(side="left")
-        root.mainloop()
     except Exception as exc:
-        logger.warning("Fallback control window closed/unavailable: %s", exc)
+        logger.warning("Fallback control dialog unavailable: %s", exc)
+
+
+def _start_backend_server(port: int, logger: logging.Logger):
+    import uvicorn
+    from app.core.config import get_settings
+    from app.db.base import Base
+    from app.db.session import engine
+    import app.models  # noqa: F401
+    from app.main import create_app
+
+    get_settings.cache_clear()
+    settings = get_settings()
+    settings.ensure_storage_dirs()
+    Base.metadata.create_all(bind=engine)
+
+    app = create_app()
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_config=None,
+        access_log=False,
+    )
+    server = uvicorn.Server(config)
+    server_thread = threading.Thread(target=server.run, name="uvicorn-desktop", daemon=True)
+    server_thread.start()
+
+    if not _wait_for_health(port, timeout_seconds=20.0):
+        server.should_exit = True
+        raise RuntimeError("Local backend failed to answer health check within timeout.")
+    logger.info("Backend healthy at http://127.0.0.1:%s", port)
+    return server, server_thread
 
 
 def main() -> int:
@@ -207,42 +241,17 @@ def main() -> int:
     if bundled_soffice is not None:
         os.environ["LIBREOFFICE_PATH"] = str(bundled_soffice)
 
+    logger.info("Resolved frontend=%s, bundled_lo=%s", frontend_dir, bundled_soffice)
+    is_smoke = "--smoke-test" in sys.argv or os.environ.get("LETTERHEAD_DESKTOP_SMOKE_TEST", "") == "1"
+    force_browser = os.environ.get("LETTERHEAD_DESKTOP_BROWSER", "").strip() == "1"
+
+    server_ref: dict[str, object] = {}
+
     try:
-        logger.info("Resolved frontend=%s, bundled_lo=%s", frontend_dir, bundled_soffice)
-        import uvicorn
-        from app.core.config import get_settings
-        from app.db.base import Base
-        from app.db.session import engine
-        import app.models  # noqa: F401
-        from app.main import create_app
-
-        get_settings.cache_clear()
-        settings = get_settings()
-        settings.ensure_storage_dirs()
-        Base.metadata.create_all(bind=engine)
-
-        app = create_app()
-        config = uvicorn.Config(
-            app,
-            host="127.0.0.1",
-            port=port,
-            log_config=None,
-            access_log=False,
-        )
-        server = uvicorn.Server(config)
-
-        server_thread = threading.Thread(target=server.run, name="uvicorn-desktop", daemon=True)
-        server_thread.start()
-        logger.info("Waiting for backend health on port %s...", port)
-
-        if not _wait_for_health(port, timeout_seconds=20.0):
-            logger.error("Local backend failed to answer health check within timeout.")
-            server.should_exit = True
-            return 1
-
-        logger.info("Backend healthy at %s (bundled LibreOffice=%s)", base_url, bundled_soffice)
-
-        if "--smoke-test" in sys.argv or os.environ.get("LETTERHEAD_DESKTOP_SMOKE_TEST", "") == "1":
+        if is_smoke:
+            server, server_thread = _start_backend_server(port, logger)
+            server_ref["server"] = server
+            server_ref["thread"] = server_thread
             try:
                 st, _, h_raw = _http_local(port, "GET", "/api/v1/system/health", timeout_seconds=5.0)
                 if st != 200:
@@ -284,31 +293,59 @@ def main() -> int:
                 server.should_exit = True
                 server_thread.join(timeout=4.0)
 
-        force_browser = os.environ.get("LETTERHEAD_DESKTOP_BROWSER", "").strip() == "1"
         try:
             if force_browser:
                 raise RuntimeError("Forced browser mode via LETTERHEAD_DESKTOP_BROWSER=1")
             import webview
 
             webview.settings["ALLOW_DOWNLOADS"] = True
-            webview.create_window(
+            window = webview.create_window(
                 "Letterhead Studio",
-                base_url,
+                html=_LOADING_HTML,
                 width=1360,
                 height=860,
                 min_size=(960, 640),
             )
-            start_kwargs = {"private_mode": False, "storage_path": str(webview_dir)}
+
+            def _boot_and_navigate(win) -> None:
+                try:
+                    srv, thd = _start_backend_server(port, logger)
+                    server_ref["server"] = srv
+                    server_ref["thread"] = thd
+                    win.load_url(base_url)
+                except BaseException as exc:
+                    logger.exception("Backend startup inside desktop window failed: %s", exc)
+                    win.load_html(
+                        f"<html><body style='font-family:sans-serif;padding:32px'>"
+                        f"<h2>Unable to start Letterhead Studio</h2>"
+                        f"<p>{exc}</p><p>Check logs in {data_dir / 'logs'}</p>"
+                        f"</body></html>"
+                    )
+
+            start_kwargs: dict[str, object] = {
+                "func": _boot_and_navigate,
+                "args": (window,),
+                "private_mode": False,
+                "storage_path": str(webview_dir),
+            }
             if os.name == "nt":
                 start_kwargs["gui"] = "edgechromium"
             webview.start(**start_kwargs)
         except Exception as exc:
             logger.info("Using browser fallback (%s)", exc)
+            if "server" not in server_ref:
+                srv, thd = _start_backend_server(port, logger)
+                server_ref["server"] = srv
+                server_ref["thread"] = thd
             _launch_browser_fallback_ui(base_url, logger)
         finally:
-            logger.info("Shutting down local server.")
-            server.should_exit = True
-            server_thread.join(timeout=4.0)
+            srv = server_ref.get("server")
+            thd = server_ref.get("thread")
+            if srv is not None:
+                logger.info("Shutting down local server.")
+                srv.should_exit = True  # type: ignore[attr-defined]
+            if thd is not None:
+                thd.join(timeout=4.0)  # type: ignore[attr-defined]
 
         return 0
     except BaseException as exc:

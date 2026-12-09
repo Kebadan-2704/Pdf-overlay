@@ -212,6 +212,36 @@ def prepare_docx_for_letterhead(
     )
 
 
+def _prepare_warm_lo_profile(profile_dir: Path) -> Path | None:
+    """Seed per-job LibreOffice profile from a cached warm profile to skip first-run setup."""
+    try:
+        warm_root = get_settings().storage_path / ".lo_warm_profile"
+        if (warm_root / ".ready").is_file():
+            shutil.copytree(warm_root, profile_dir, dirs_exist_ok=True)
+            (profile_dir / ".ready").unlink(missing_ok=True)
+            return warm_root
+        return warm_root
+    except Exception:
+        return None
+
+
+def _save_warm_lo_profile(warm_root: Path | None, profile_dir: Path) -> None:
+    if not warm_root or (warm_root / ".ready").is_file() or not profile_dir.is_dir():
+        return
+    try:
+        tmp_stage = warm_root.parent / f".lo_warm_tmp_{os.getpid()}"
+        if tmp_stage.exists():
+            shutil.rmtree(tmp_stage, ignore_errors=True)
+        shutil.copytree(profile_dir, tmp_stage, dirs_exist_ok=True)
+        (tmp_stage / ".ready").write_text("1", encoding="utf-8")
+        if not warm_root.exists():
+            tmp_stage.replace(warm_root)
+        else:
+            shutil.rmtree(tmp_stage, ignore_errors=True)
+    except Exception:
+        pass
+
+
 def render_docx_with_libreoffice(
     prepared_docx_path: Path,
     workdir: Path,
@@ -227,6 +257,7 @@ def render_docx_with_libreoffice(
     out_dir = (workdir / "lo_out").resolve()
     profile_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
+    warm_root = _prepare_warm_lo_profile(profile_dir)
 
     user_installation = profile_dir.as_uri()
     cmd = [
@@ -275,27 +306,16 @@ def render_docx_with_libreoffice(
             f"LibreOffice PDF rendering failed (exit={proc.returncode}): {stderr_snippet or 'unknown error'}"
         )
 
+    _save_warm_lo_profile(warm_root, profile_dir)
     return expected_pdf
 
 
-def compose_docx_reflow(
-    source_docx_path: Path,
+def resolve_reflow_layout(
     first_template_pdf_path: Path,
-    output_pdf_path: Path,
-    workdir: Path,
-    continuation_template_pdf_path: Optional[Path] = None,
-    settings_dict: Optional[dict[str, Any]] = None,
-    template_paths_by_id: Optional[dict[str, Path]] = None,
-) -> tuple[OverlayCompositionResult, DocxStructureSummary, Path]:
-    """
-    Engine B — Smart Document Reflow for DOCX.
-    Applies safe margins/header-footer reservations in DOCX, renders pagination via
-    LibreOffice Writer, then composites the letterhead vector background underneath.
-    """
+    cfg: dict[str, Any],
+) -> tuple[float, float, str, float, float, float, float]:
+    """Compute target page size, orientation, and safe margins for Smart Reflow."""
     import pymupdf
-
-    cfg = dict(settings_dict or {})
-    settings = get_settings()
 
     with pymupdf.open(str(first_template_pdf_path)) as tpl_doc:
         tpl_w = float(tpl_doc[0].rect.width)
@@ -325,6 +345,35 @@ def compose_docx_reflow(
     margin_bottom = float(cfg.get("margin_bottom", 112.0))
     margin_left = float(cfg.get("margin_left", 45.0))
     margin_right = float(cfg.get("margin_right", 45.0))
+    return target_w, target_h, eff_orient, margin_top, margin_bottom, margin_left, margin_right
+
+
+def compose_docx_reflow(
+    source_docx_path: Path,
+    first_template_pdf_path: Path,
+    output_pdf_path: Path,
+    workdir: Path,
+    continuation_template_pdf_path: Optional[Path] = None,
+    settings_dict: Optional[dict[str, Any]] = None,
+    template_paths_by_id: Optional[dict[str, Path]] = None,
+) -> tuple[OverlayCompositionResult, DocxStructureSummary, Path]:
+    """
+    Engine B — Smart Document Reflow for DOCX.
+    Applies safe margins/header-footer reservations in DOCX, renders pagination via
+    LibreOffice Writer, then composites the letterhead vector background underneath.
+    """
+    cfg = dict(settings_dict or {})
+    settings = get_settings()
+
+    (
+        target_w,
+        target_h,
+        eff_orient,
+        margin_top,
+        margin_bottom,
+        margin_left,
+        margin_right,
+    ) = resolve_reflow_layout(first_template_pdf_path, cfg)
 
     prepared_docx = workdir / "prepared_reflow.docx"
     summary = prepare_docx_for_letterhead(
