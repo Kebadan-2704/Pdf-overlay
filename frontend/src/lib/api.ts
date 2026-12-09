@@ -11,8 +11,16 @@ import type {
   ToolSettings,
 } from "@/types/api";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "/api/v1";
+export function normalizeApiBase(rawUrl: string | undefined): string {
+  const trimmed = rawUrl?.trim().replace(/\/+$/, "");
+  if (!trimmed) return "/api/v1";
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return trimmed.endsWith("/api/v1") ? trimmed : `${trimmed}/api/v1`;
+  }
+  return trimmed;
+}
+
+const API_BASE = normalizeApiBase(process.env.NEXT_PUBLIC_API_URL);
 
 export function getApiRoot(): string {
   if (API_BASE === "/api/v1") return "";
@@ -43,10 +51,23 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  const method = (options.method || "GET").toUpperCase();
+  const isIdempotentRead = method === "GET" || method === "HEAD";
+  const maxAttempts = isIdempotentRead ? 3 : 1;
+
+  let res!: Response;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    res = await fetch(`${API_BASE}${endpoint}`, {
+      ...options,
+      headers,
+    });
+    const isTransientGateway =
+      res.status === 502 || res.status === 503 || res.status === 504;
+    if (!isTransientGateway || attempt === maxAttempts - 1 || options.signal?.aborted) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+  }
 
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;

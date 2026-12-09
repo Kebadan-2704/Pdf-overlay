@@ -205,3 +205,67 @@ def test_invalid_and_malicious_upload_security(client):
     )
     tok, _ = create_signed_download_token("job_output", "fake-id", "tool-workspace", ttl_seconds=-10)
     assert verify_signed_download_token(tok) is None
+
+
+def test_render_and_vercel_cloud_configuration(client, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.core.config import Settings, get_settings
+    from app.main import create_app
+
+    # 1. Root health pointer responds cleanly for Render default health/browser checks
+    root_res = client.get("/")
+    assert root_res.status_code == 200
+    assert root_res.json()["status"] == "ok"
+    assert root_res.json()["health"] == "/api/v1/system/health"
+
+    # 2. Render Postgres URLs normalize to psycopg v3 dialect automatically
+    s_pg1 = Settings(DATABASE_URL="postgres://user:pass@dpg-host:5432/letterhead")
+    s_pg2 = Settings(DATABASE_URL="postgresql://user:pass@dpg-host:5432/letterhead")
+    s_sq = Settings(DATABASE_URL="sqlite+pysqlite:///../storage/letterhead_studio.db")
+    assert s_pg1.DATABASE_URL == "postgresql+psycopg://user:pass@dpg-host:5432/letterhead"
+    assert s_pg2.DATABASE_URL == "postgresql+psycopg://user:pass@dpg-host:5432/letterhead"
+    assert s_sq.DATABASE_URL == "sqlite+pysqlite:///../storage/letterhead_studio.db"
+
+    # 3. CORS trailing-slash trimming & Vercel preview regex matching
+    s_cors = Settings(CORS_ORIGINS="https://letterhead-studio.vercel.app/ , http://localhost:3000/")
+    assert s_cors.cors_origin_list == [
+        "https://letterhead-studio.vercel.app",
+        "http://localhost:3000",
+    ]
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://letterhead-studio.vercel.app/")
+    monkeypatch.setenv("CORS_ORIGIN_REGEX", r"^https://letterhead-studio(-[a-z0-9-]+)?\.vercel\.app$")
+    get_settings.cache_clear()
+    try:
+        cloud_app = create_app()
+        with TestClient(cloud_app) as cloud_client:
+            preflight = cloud_client.options(
+                "/api/v1/documents/upload",
+                headers={
+                    "Origin": "https://letterhead-studio-git-main.vercel.app",
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "Content-Type, Accept, Range, Cache-Control",
+                },
+            )
+            assert preflight.status_code == 200
+            assert (
+                preflight.headers.get("access-control-allow-origin")
+                == "https://letterhead-studio-git-main.vercel.app"
+            )
+            dl_get = cloud_client.get(
+                "/api/v1/system/health",
+                headers={"Origin": "https://letterhead-studio.vercel.app"},
+            )
+            assert dl_get.status_code == 200
+            assert (
+                dl_get.headers.get("access-control-allow-origin")
+                == "https://letterhead-studio.vercel.app"
+            )
+            assert "Content-Disposition" in (
+                dl_get.headers.get("access-control-expose-headers") or ""
+            )
+    finally:
+        monkeypatch.delenv("CORS_ORIGINS", raising=False)
+        monkeypatch.delenv("CORS_ORIGIN_REGEX", raising=False)
+        get_settings.cache_clear()

@@ -1,17 +1,47 @@
 import type { NextConfig } from "next";
 
+function extractOrigin(rawUrl: string | undefined): string {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.origin;
+    }
+  } catch {
+    // Relative path such as /api/v1 has no external origin.
+  }
+  return "";
+}
+
+const publicApiOrigin = extractOrigin(process.env.NEXT_PUBLIC_API_URL);
+const backendInternalOrigin = extractOrigin(process.env.BACKEND_INTERNAL_URL);
+
 const backendInternalUrl = (
-  process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000"
-).replace(/\/$/, "");
+  process.env.BACKEND_INTERNAL_URL?.trim() ||
+  publicApiOrigin ||
+  "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
+
+const extraAllowedOrigins = Array.from(
+  new Set(
+    [
+      "http://127.0.0.1:8000",
+      "http://localhost:8000",
+      publicApiOrigin,
+      backendInternalOrigin,
+    ].filter(Boolean)
+  )
+);
 
 const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  `img-src 'self' data: blob:${publicApiOrigin ? ` ${publicApiOrigin}` : ""}`,
   "font-src 'self' data:",
   "worker-src 'self' blob:",
-  "connect-src 'self' http://127.0.0.1:8000 http://localhost:8000",
+  `connect-src 'self' ${extraAllowedOrigins.join(" ")}`,
   "frame-ancestors 'none'",
   "object-src 'none'",
   "base-uri 'self'",
@@ -20,7 +50,7 @@ const contentSecurityPolicy = [
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  output: "standalone",
+  output: process.env.VERCEL ? undefined : "standalone",
   poweredByHeader: false,
   images: {
     unoptimized: true,

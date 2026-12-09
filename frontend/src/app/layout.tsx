@@ -1,7 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import { getSiteUrl } from "@/lib/site-url";
 import "./globals.css";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://127.0.0.1:3000";
+const siteUrl = getSiteUrl();
 
 export const viewport: Viewport = {
   width: "device-width",

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     DOWNLOAD_LINK_TTL_SECONDS: int = 600
 
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    CORS_ORIGIN_REGEX: str = ""
 
     DATABASE_URL: str = "sqlite+pysqlite:///../storage/letterhead_studio.db"
 
@@ -49,14 +50,30 @@ class Settings(BaseSettings):
     CLAMAV_HOST: str = "clamav"
     CLAMAV_PORT: int = 3310
 
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def normalize_database_url(cls, v: str) -> str:
+        raw = v.strip()
+        # Cloud providers such as Render supply postgres:// or postgresql://; force psycopg v3 driver.
+        if raw.startswith("postgres://"):
+            return "postgresql+psycopg://" + raw[len("postgres://") :]
+        if raw.startswith("postgresql://"):
+            return "postgresql+psycopg://" + raw[len("postgresql://") :]
+        return raw
+
     @field_validator("CORS_ORIGINS")
     @classmethod
     def normalize_cors(cls, v: str) -> str:
         return v.strip()
 
+    @field_validator("CORS_ORIGIN_REGEX")
+    @classmethod
+    def normalize_cors_regex(cls, v: str) -> str:
+        return v.strip()
+
     @property
     def cors_origin_list(self) -> List[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     @property
     def storage_path(self) -> Path:

@@ -60,10 +60,11 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
+        allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Accept"],
-        expose_headers=["Content-Disposition"],
+        allow_headers=["Content-Type", "Accept", "Range", "Cache-Control"],
+        expose_headers=["Content-Disposition", "Content-Length", "Accept-Ranges", "Content-Range"],
     )
 
     @app.exception_handler(Exception)
@@ -73,6 +74,14 @@ def create_app() -> FastAPI:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"detail": "An unexpected internal processing error occurred."},
         )
+
+    @app.get("/", include_in_schema=False)
+    def root_status() -> dict[str, str]:
+        return {
+            "service": settings.APP_NAME,
+            "status": "ok",
+            "health": f"{settings.API_V1_PREFIX}/system/health",
+        }
 
     app.include_router(api_router, prefix=settings.API_V1_PREFIX)
     return app
